@@ -233,6 +233,16 @@ func TestFaxPayload_CallerIDSerialization(t *testing.T) {
 	assert.Contains(t, string(raw), `"caller_id":"+15555550101"`)
 }
 
+func TestSMSPayload_MediaURLSerialization(t *testing.T) {
+	raw, err := json.Marshal(SMSPayload{ToPhoneNumber: "+15555550100", Message: "hi"})
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), "media_url")
+
+	raw, err = json.Marshal(SMSPayload{ToPhoneNumber: "+15555550100", Message: "hi", MediaURL: "https://phil.us/vcard"})
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), `"media_url":"https://phil.us/vcard"`)
+}
+
 func TestSendVoiceCall_ValidationErrors(t *testing.T) {
 	client := NewClient(baseURL, serviceName, serviceApiKey)
 	ctx := context.Background()
