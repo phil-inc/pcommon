@@ -593,3 +593,82 @@ func TestRequests_IdempotencyKeySerialization(t *testing.T) {
 		})
 	}
 }
+
+func TestSendEmailWithUploadedBody(t *testing.T) {
+	var uploaded map[string]any
+	var uploadContentType string
+	var sent map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/upload/presigned-url":
+			assert.Equal(t, "json", r.URL.Query().Get("file_extension"))
+			assert.Equal(t, "application/json", r.URL.Query().Get("content_type"))
+			_, _ = w.Write([]byte(`{"upload_url":"http://` + r.Host + `/put","file_url":"s3://bucket/email-upload/u1.json"}`))
+		case r.Method == http.MethodPut && r.URL.Path == "/put":
+			uploadContentType = r.Header.Get("Content-Type")
+			require.NoError(t, json.NewDecoder(r.Body).Decode(&uploaded))
+		case r.Method == http.MethodPost && r.URL.Path == "/send/email":
+			require.NoError(t, json.NewDecoder(r.Body).Decode(&sent))
+			_, _ = w.Write([]byte(`{"status":"QUEUED","comm_request_id":"email-1","type":"email"}`))
+		default:
+			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+		}
+	}))
+	defer server.Close()
+
+	request := &EmailRequest{
+		Payload: EmailPayload{
+			To:          []EmailRecipient{{Email: "test@example.com", Type: "to"}},
+			Subject:     "Big email",
+			HTML:        "<p>big</p>",
+			Text:        "big",
+			Attachments: []EmailAttachment{{Type: "application/pdf", Name: "a.pdf", Content: "QQ=="}},
+			MergeVars:   []map[string]any{{"rcpt": "test@example.com"}},
+		},
+	}
+	resp, err := NewClient(server.URL, serviceName, serviceApiKey).SendEmailWithUploadedBody(context.Background(), request)
+	require.NoError(t, err)
+	assert.Equal(t, "email-1", resp.CommRequestID)
+
+	assert.Equal(t, "application/json", uploadContentType)
+	assert.Equal(t, "<p>big</p>", uploaded["html"])
+	assert.Equal(t, "big", uploaded["text"])
+	assert.Len(t, uploaded["attachments"], 1)
+	assert.Len(t, uploaded["merge_vars"], 1)
+
+	payload := sent["payload"].(map[string]any)
+	assert.Equal(t, "s3://bucket/email-upload/u1.json", payload["body_file_url"])
+	assert.Equal(t, "", payload["html"])
+	assert.Equal(t, "", payload["text"])
+	assert.NotContains(t, payload, "attachments")
+	assert.NotContains(t, payload, "merge_vars")
+	assert.Equal(t, "Big email", payload["subject"])
+
+	// The caller's request keeps its body.
+	assert.Equal(t, "<p>big</p>", request.Payload.HTML)
+	assert.Empty(t, request.Payload.BodyFileURL)
+}
+
+func TestSendEmailWithUploadedBody_BadRequestUploadsNothing(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+	}))
+	defer server.Close()
+	client := NewClient(server.URL, serviceName, serviceApiKey)
+
+	for name, payload := range map[string]EmailPayload{
+		"no recipient": {Subject: "s", HTML: "<p>x</p>"},
+		"no subject":   {To: []EmailRecipient{{Email: "test@example.com"}}, HTML: "<p>x</p>"},
+		"no body":      {To: []EmailRecipient{{Email: "test@example.com"}}, Subject: "s"},
+	} {
+		_, err := client.SendEmailWithUploadedBody(context.Background(), &EmailRequest{Payload: payload})
+		assert.Error(t, err, name)
+	}
+}
+
+func TestEmailPayload_BodyFileURLOmittedWhenEmpty(t *testing.T) {
+	b, err := json.Marshal(EmailPayload{HTML: "<p>x</p>"})
+	require.NoError(t, err)
+	assert.NotContains(t, string(b), "body_file_url")
+}

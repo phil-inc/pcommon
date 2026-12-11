@@ -93,6 +93,17 @@ type EmailPayload struct {
 	FromName           string            `json:"from_name,omitempty"`           // Sender name
 	FromEmail          string            `json:"from_email,omitempty"`          // Sender email address
 	PreserveRecipients *bool             `json:"preserve_recipients,omitempty"` // Whether recipients can see each other
+	// BodyFileURL is the s3:// URL of an uploaded JSON body (html, text,
+	// attachments, merge_vars). SendEmailWithUploadedBody sets it.
+	BodyFileURL string `json:"body_file_url,omitempty"`
+}
+
+// emailBodyFile is the JSON uploaded for EmailPayload.BodyFileURL.
+type emailBodyFile struct {
+	HTML        string            `json:"html,omitempty"`
+	Text        string            `json:"text,omitempty"`
+	Attachments []EmailAttachment `json:"attachments,omitempty"`
+	MergeVars   interface{}       `json:"merge_vars,omitempty"`
 }
 
 type FaxRequest struct {
