@@ -244,6 +244,16 @@ func TestSMSPayload_MediaURLSerialization(t *testing.T) {
 	assert.Contains(t, string(raw), `"media_url":"https://phil.us/vcard"`)
 }
 
+func TestVoiceCallPayload_AnswerURLSerialization(t *testing.T) {
+	raw, err := json.Marshal(VoiceCallPayload{ToPhoneNumber: "+15555550100", TwiML: "<Response/>"})
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), "answer_url")
+
+	raw, err = json.Marshal(VoiceCallPayload{ToPhoneNumber: "+15555550100", AnswerURL: "https://example.com/answer"})
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), `"answer_url":"https://example.com/answer"`)
+}
+
 func TestSendVoiceCall_ValidationErrors(t *testing.T) {
 	client := NewClient(baseURL, serviceName, serviceApiKey)
 	ctx := context.Background()
