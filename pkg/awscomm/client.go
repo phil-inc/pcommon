@@ -111,8 +111,8 @@ func (c *Client) SendVoiceCall(ctx context.Context, request *VoiceCallRequest) (
 		return nil, NewError("to_phone_number is required")
 	}
 
-	if request.Payload.Message == "" && request.Payload.TwiML == "" {
-		return nil, NewError("message or twiml is required")
+	if request.Payload.Message == "" && request.Payload.TwiML == "" && request.Payload.AnswerURL == "" {
+		return nil, NewError("answer_url, message or twiml is required")
 	}
 
 	url, err := c.buildURL("/send/voice_mail")

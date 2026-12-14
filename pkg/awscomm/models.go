@@ -51,6 +51,9 @@ type VoiceCallPayload struct {
 	ToPhoneNumber string `json:"to_phone_number"`
 	Message       string `json:"message,omitempty"`
 	TwiML         string `json:"twiml,omitempty"`
+	// AnswerURL makes Twilio fetch the call's TwiML from this URL instead of
+	// using TwiML or Message. Set exactly one of AnswerURL, TwiML or Message.
+	AnswerURL string `json:"answer_url,omitempty"`
 	// CallerID optionally overrides the Twilio "From" number. It must be one of
 	// the numbers in the comm service's allowed_caller_ids allowlist; absent
 	// falls back to the configured default from number.
