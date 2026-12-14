@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -675,6 +676,34 @@ func TestSendEmailWithUploadedBody_BadRequestUploadsNothing(t *testing.T) {
 		_, err := client.SendEmailWithUploadedBody(context.Background(), &EmailRequest{Payload: payload})
 		assert.Error(t, err, name)
 	}
+}
+
+func TestSendEmailWithUploadedBody_StalledUploadTimesOut(t *testing.T) {
+	defer func(old time.Duration) { uploadTimeout = old }(uploadTimeout)
+	uploadTimeout = 100 * time.Millisecond
+
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/upload/presigned-url":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"upload_url":"http://` + r.Host + `/put","file_url":"s3://bucket/email-upload/u1.json"}`))
+		case r.Method == http.MethodPut && r.URL.Path == "/put":
+			<-release // S3 never answers
+		default:
+			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+		}
+	}))
+	defer server.Close()
+	defer close(release)
+
+	request := &EmailRequest{Payload: EmailPayload{
+		To: []EmailRecipient{{Email: "test@example.com", Type: "to"}}, Subject: "Big email", HTML: "<p>big</p>",
+	}}
+	start := time.Now()
+	_, err := NewClient(server.URL, serviceName, serviceApiKey).SendEmailWithUploadedBody(context.Background(), request)
+	require.Error(t, err)
+	assert.Less(t, time.Since(start), 5*time.Second)
 }
 
 func TestEmailPayload_BodyFileURLOmittedWhenEmpty(t *testing.T) {
