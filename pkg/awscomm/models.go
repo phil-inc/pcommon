@@ -13,6 +13,7 @@ type SMSPayload struct {
 	ToPhoneNumber string `json:"to_phone_number"`
 	Message       string `json:"message"`
 	FromType      string `json:"from_type"`
+	MediaURL      string `json:"media_url,omitempty"` // Optional public http(s) URL; the comm service sends it to Twilio as MediaUrl (MMS).
 }
 
 type VoiceMailRequest struct {
