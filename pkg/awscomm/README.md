@@ -57,6 +57,8 @@ request := &awscomm.EmailRequest{
 response, err := client.SendEmail(ctx, request, nil)
 ```
 
+For a large email, `SendEmailWithUploadedBody(ctx, request)` uploads `html`, `text`, `attachments` and `merge_vars` as JSON through a presigned S3 URL, then sends the email with `payload.body_file_url`, the way fax sends `file_url`. The body limit is 10 MB.
+
 ### Send Fax
 
 **⚠️ Memory Usage Warning**: Fax file methods (`SendFaxByFileName`, `SendFaxByContent`, `SendFaxByContentBytes`) load the entire file into memory (not chunked/streamed). Maximum file size is **20 MB**.

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -22,6 +23,9 @@ const (
 	// DefaultFaxStreamChunkSize is the default read-buffer size used by SendFaxByFileStream (32 KB).
 	// Larger values reduce syscall overhead at the cost of more memory per goroutine.
 	DefaultFaxStreamChunkSize = 32 * 1024 // 32 KB
+	// MaxEmailBodyFileSize is the largest body SendEmailWithUploadedBody uploads (10 MB),
+	// the comm service limit for body_file_url.
+	MaxEmailBodyFileSize = 10 * 1024 * 1024
 )
 
 // AllowedFileTypes maps file extensions to their MIME content types.
@@ -33,6 +37,7 @@ var AllowedFileTypes = map[string]string{
 	"png":  "image/png",
 	"txt":  "text/plain",
 	"html": "text/html",
+	"json": "application/json",
 }
 
 // Client represents an AWS communication API client
@@ -121,7 +126,7 @@ func (c *Client) SendEmail(ctx context.Context, request *EmailRequest) (*Respons
 		return nil, NewError("subject is required")
 	}
 
-	if request.Payload.Text == "" && request.Payload.HTML == "" {
+	if request.Payload.Text == "" && request.Payload.HTML == "" && request.Payload.BodyFileURL == "" {
 		return nil, NewError("either text or html content is required")
 	}
 
@@ -130,6 +135,53 @@ func (c *Client) SendEmail(ctx context.Context, request *EmailRequest) (*Respons
 		return nil, err
 	}
 	return c.sendRequest(ctx, url, request)
+}
+
+// SendEmailWithUploadedBody uploads the email body (html, text, attachments,
+// merge_vars) to S3 through a presigned URL, then sends the email with
+// body_file_url, so a large email does not travel in the send request.
+// The caller's request is not changed.
+func (c *Client) SendEmailWithUploadedBody(ctx context.Context, request *EmailRequest) (*Response, error) {
+	p := request.Payload
+	// Same checks as SendEmail, before the upload, so a bad request uploads nothing.
+	if len(p.To) == 0 {
+		return nil, NewError("at least one recipient is required")
+	}
+
+	if p.Subject == "" {
+		return nil, NewError("subject is required")
+	}
+
+	if p.Text == "" && p.HTML == "" {
+		return nil, NewError("either text or html content is required")
+	}
+
+	body, err := json.Marshal(emailBodyFile{
+		HTML:        p.HTML,
+		Text:        p.Text,
+		Attachments: p.Attachments,
+		MergeVars:   p.MergeVars,
+	})
+	if err != nil {
+		return nil, WrapError(err, "failed to encode email body")
+	}
+
+	if len(body) > MaxEmailBodyFileSize {
+		return nil, NewError(fmt.Sprintf("email body exceeds maximum allowed size of 10 MB (got %d bytes)", len(body)))
+	}
+
+	fileURL, err := c.uploadContent(ctx, body, "json", AllowedFileTypes["json"])
+	if err != nil {
+		return nil, err
+	}
+
+	sent := *request
+	sent.Payload.HTML = ""
+	sent.Payload.Text = ""
+	sent.Payload.Attachments = nil
+	sent.Payload.MergeVars = nil
+	sent.Payload.BodyFileURL = fileURL
+	return c.SendEmail(ctx, &sent)
 }
 
 func (c *Client) SendFax(ctx context.Context, request *FaxRequest) (*Response, error) {
@@ -177,15 +229,26 @@ func (c *Client) SendFaxByContentBytes(ctx context.Context, request *FaxRequest,
 		contentType = AllowedFileTypes[fileExtension]
 	}
 
+	fileURL, err := c.uploadContent(ctx, contentBytes, fileExtension, contentType)
+	if err != nil {
+		return nil, err
+	}
+
+	request.Payload.FileURL = fileURL
+	return c.SendFax(ctx, request)
+}
+
+// uploadContent PUTs content to a presigned S3 URL and returns its s3:// file URL.
+func (c *Client) uploadContent(ctx context.Context, content []byte, fileExtension, contentType string) (string, error) {
 	presigned, err := c.GetPresignedURL(ctx, fileExtension, contentType)
 	if err != nil {
-		return nil, WrapError(err, "failed to get presigned URL")
+		return "", WrapError(err, "failed to get presigned URL")
 	}
 
 	// Upload content to S3 using PUT request
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, presigned.UploadURL, bytes.NewReader(contentBytes))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, presigned.UploadURL, bytes.NewReader(content))
 	if err != nil {
-		return nil, WrapError(err, "failed to create upload request")
+		return "", WrapError(err, "failed to create upload request")
 	}
 	req.Header.Set("Content-Type", contentType)
 
@@ -193,17 +256,16 @@ func (c *Client) SendFaxByContentBytes(ctx context.Context, request *FaxRequest,
 	client := &http.Client{}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, WrapError(err, "failed to upload content")
+		return "", WrapError(err, "failed to upload content")
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		body, _ := io.ReadAll(resp.Body)
-		return nil, NewError(fmt.Sprintf("upload failed with status %d: %s", resp.StatusCode, string(body)))
+		return "", NewError(fmt.Sprintf("upload failed with status %d: %s", resp.StatusCode, string(body)))
 	}
 
-	request.Payload.FileURL = presigned.FileURL
-	return c.SendFax(ctx, request)
+	return presigned.FileURL, nil
 }
 
 // SendFaxByFileName sends a fax using a file from the local filesystem
