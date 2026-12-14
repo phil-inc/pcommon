@@ -12,6 +12,7 @@ import (
 	"os"
 	"path"
 	"slices"
+	"time"
 
 	"github.com/phil-inc/pcommon/pkg/network"
 )
@@ -27,6 +28,10 @@ const (
 	// the comm service limit for body_file_url.
 	MaxEmailBodyFileSize = 10 * 1024 * 1024
 )
+
+// uploadTimeout bounds the presigned S3 PUT (up to 20 MB for fax, 10 MB for email).
+// Without it a stalled upload blocks the caller forever. A var so tests can shorten it.
+var uploadTimeout = 60 * time.Second
 
 // AllowedFileTypes maps file extensions to their MIME content types.
 var AllowedFileTypes = map[string]string{
@@ -253,7 +258,7 @@ func (c *Client) uploadContent(ctx context.Context, content []byte, fileExtensio
 	req.Header.Set("Content-Type", contentType)
 
 	// Use default http client for S3 upload (not using network.HTTPRequest since S3 doesn't return JSON)
-	client := &http.Client{}
+	client := &http.Client{Timeout: uploadTimeout}
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", WrapError(err, "failed to upload content")
