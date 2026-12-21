@@ -874,8 +874,9 @@ func GenerateRandomString(s int) (string, error) {
 }
 
 func GetTempEmail(ptName, ptPhoneNumber string) string {
-	//temp email
-	tempPtName := strings.Replace(ptName, " ", "", -1)
+	// Keep only characters IsEmailValid allows. A name with an apostrophe, accent or space
+	// otherwise builds a temp email that sign-up refuses (BRUN-7512).
+	tempPtName := regexp.MustCompile(`[^a-z0-9._%+-]`).ReplaceAllString(strings.ToLower(ptName), "")
 
 	ts := strconv.FormatInt(time.Now().Unix(), 10)
 	uniqueID := fmt.Sprintf("%04d", rand.Intn(10000))
